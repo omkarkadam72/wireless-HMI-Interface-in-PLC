@@ -1,0 +1,314 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>ESP-NOW Industrial Conveyor & Web HMI SCADA</title>
+<style>
+  :root {
+    --bg: #0b0f17; --panel: #131926; --border: #232d42;
+    --text: #e2e8f0; --muted: #8b9bb4;
+    --green: #10b981; --red: #ef4444; --amber: #f59e0b; --blue: #3b82f6; --purple: #8b5cf6;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: 'Segoe UI', system-ui, sans-serif; background: var(--bg); color: var(--text); padding: 20px 28px; }
+  header { display: flex; justify-content: space-between; align-items: center; padding-bottom: 16px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
+  h1 { font-size: 20px; font-weight: 700; }
+  .subtitle { font-size: 12px; color: var(--muted); margin-top: 3px; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  button { background: var(--blue); color: #fff; border: none; padding: 9px 14px; border-radius: 6px; font-weight: 600; font-size: 12px; cursor: pointer; }
+  button:hover { opacity: 0.9; }
+  button.secondary { background: #1e293b; border: 1px solid var(--border); }
+  button.danger { background: var(--red); }
+  button.success { background: var(--green); }
+  button:disabled { opacity: 0.4; cursor: not-allowed; }
+  .fault-banner { background: rgba(239, 68, 68, 0.15); border: 1px solid var(--red); color: #fca5a5; padding: 12px 18px; border-radius: 8px; font-weight: 700; margin-bottom: 16px; display: none; align-items: center; justify-content: space-between; }
+  .fault-banner.active { display: flex; }
+  .top-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 16px; }
+  .card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 15px 18px; }
+  .card-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.8px; color: var(--muted); margin-bottom: 8px; }
+  .metric { font-size: 26px; font-weight: 700; font-family: 'Consolas', monospace; }
+  .sub-metric { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .badge { display: inline-block; padding: 4px 9px; border-radius: 4px; font-size: 11px; font-weight: 700; font-family: monospace; }
+  .badge.ok { background: rgba(16, 185, 129, 0.15); color: var(--green); border: 1px solid rgba(16, 185, 129, 0.4); }
+  .badge.err { background: rgba(239, 68, 68, 0.15); color: var(--red); border: 1px solid rgba(239, 68, 68, 0.4); }
+  .badge.idle { background: rgba(245, 158, 11, 0.15); color: var(--amber); border: 1px solid rgba(245, 158, 11, 0.4); }
+  .badge.menu { background: rgba(139, 92, 246, 0.15); color: #c4b5fd; border: 1px solid rgba(139, 92, 246, 0.4); }
+  .mid-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .pwm-track { width: 100%; height: 22px; background: #0b0f17; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; margin-top: 8px; }
+  .pwm-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #2563eb, #10b981); transition: width 0.15s ease-out; }
+  .speed-bar { display: flex; gap: 10px; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--border); }
+  input[type=range] { flex: 1; accent-color: var(--green); cursor: pointer; }
+  .gauges { display: flex; justify-content: space-around; align-items: center; margin-top: 4px; }
+  .gauge-box { text-align: center; }
+  .gauge-svg { width: 125px; height: 75px; }
+  .gauge-val { font-size: 19px; font-weight: 700; font-family: monospace; margin-top: -8px; }
+  .bottom-grid { display: grid; grid-template-columns: 1.4fr 1fr; gap: 14px; }
+  canvas { width: 100%; height: 185px; background: #0b0f17; border: 1px solid var(--border); border-radius: 6px; margin-top: 10px; }
+  .log-box { height: 185px; background: #0b0f17; border: 1px solid var(--border); border-radius: 6px; margin-top: 10px; padding: 10px; overflow-y: auto; font-family: 'Consolas', monospace; font-size: 12px; line-height: 1.55; }
+  .log-entry { border-bottom: 1px solid #182030; padding: 3px 0; }
+  .log-fault { color: #f87171; }
+  .log-ok { color: #34d399; }
+  .log-info { color: #93c5fd; }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>ESP-NOW CONVEYOR PLC & WEB HMI SCADA</h1>
+    <div class="subtitle">
+      Transport: Unicast ESP-NOW + Phone Web HMI &rarr; I2C Bridge &rarr; Renesas RA4M1 Master PLC &bull;
+      <strong id="devSig" style="color:#38bdf8;"></strong>
+    </div>
+  </div>
+  <div class="controls">
+    <button class="success" id="runBtn" disabled>Start / Stop</button>
+    <button class="secondary" id="dirBtn" disabled>Reverse Dir</button>
+    <button class="danger" id="resetBtn" disabled>Reset Fault</button>
+    <button class="secondary" id="exportBtn">Export CSV</button>
+    <button id="connectBtn">Connect PLC (COM33)</button>
+  </div>
+</header>
+
+<div class="fault-banner" id="faultBanner">
+  <span id="faultText">CRITICAL LINE FAULT DETECTED</span>
+  <button class="danger" id="bannerResetBtn" style="border:1px solid #fff;">ACKNOWLEDGE & RESET</button>
+</div>
+
+<div class="top-grid">
+  <div class="card">
+    <div class="card-title">Line State & Direction</div>
+    <div class="metric" id="lineState">STANDBY</div>
+    <div class="sub-metric">Direction: <strong id="dirText">FORWARD</strong></div>
+  </div>
+  <div class="card">
+    <div class="card-title">Production Counter</div>
+    <div class="metric" id="partCount">0</div>
+    <div class="sub-metric">Parts Verified via Field Node</div>
+  </div>
+  <div class="card">
+    <div class="card-title">Handheld HMI (ESP-NOW)</div>
+    <div style="margin-top:6px;display:flex;gap:6px;flex-wrap:wrap;">
+      <span class="badge idle" id="n1Badge">WAITING</span>
+      <span class="badge menu" id="menuBadge">PAGE 1: STATUS</span>
+    </div>
+    <div class="sub-metric">16x2 LCD + 4x Touch Active</div>
+  </div>
+  <div class="card">
+    <div class="card-title">I2C Gateway + DHT11</div>
+    <div style="margin-top:6px;"><span class="badge idle" id="n2Badge">WAITING</span></div>
+    <div class="sub-metric">Thermal Trip Limit: 38.0 °C</div>
+  </div>
+</div>
+
+<div class="mid-grid">
+  <div class="card">
+    <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div class="card-title" style="margin:0;">HW-354 H-Bridge Trapezoidal PWM Drive</div>
+      <div style="font-family:monospace;font-weight:700;font-size:18px;" id="pwmText">0%</div>
+    </div>
+    <div class="pwm-track"><div class="pwm-fill" id="pwmFill"></div></div>
+    <div class="speed-bar">
+      <span style="font-size:12px;color:var(--muted);">Set Speed:</span>
+      <input type="range" id="spdSlider" min="0" max="100" value="85" disabled>
+      <span id="spdSliderVal" style="font-family:monospace;font-weight:700;width:38px;">85%</span>
+      <button class="success" id="applySpdBtn" disabled>Apply</button>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-title">Zone 2 Ambient Telemetry (DHT11)</div>
+    <div class="gauges">
+      <div class="gauge-box">
+        <svg class="gauge-svg" viewBox="0 0 120 70">
+          <path d="M 15 60 A 45 45 0 0 1 105 60" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
+          <path id="tempArc" d="M 15 60 A 45 45 0 0 1 105 60" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="141.37" stroke-dashoffset="141.37"/>
+        </svg>
+        <div class="gauge-val" id="tempVal">--.- °C</div>
+        <div class="sub-metric">Temperature</div>
+      </div>
+      <div class="gauge-box">
+        <svg class="gauge-svg" viewBox="0 0 120 70">
+          <path d="M 15 60 A 45 45 0 0 1 105 60" fill="none" stroke="#1e293b" stroke-width="10" stroke-linecap="round"/>
+          <path id="humArc" d="M 15 60 A 45 45 0 0 1 105 60" fill="none" stroke="#3b82f6" stroke-width="10" stroke-linecap="round" stroke-dasharray="141.37" stroke-dashoffset="141.37"/>
+        </svg>
+        <div class="gauge-val" id="humVal">-- %</div>
+        <div class="sub-metric">Humidity</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="bottom-grid">
+  <div class="card">
+    <div class="card-title">Live Thermal & PWM Trend</div>
+    <canvas id="trendCanvas" width="650" height="185"></canvas>
+  </div>
+  <div class="card">
+    <div class="card-title">SCADA Event & Interlock Log</div>
+    <div class="log-box" id="logBox"></div>
+  </div>
+</div>
+
+<script>
+  // ASCII-encoded attribution ("Developed by Omkar Namdevrao Kadam") with checksum lock
+  (function renderAttribution() {
+    const raw = new Uint8Array([
+      68,101,118,101,108,111,112,101,100,32,98,121,32,
+      79,109,107,97,114,32,78,97,109,100,101,118,114,97,111,32,
+      75,97,100,97,109
+    ]);
+    const chk = raw.reduce((acc, b) => acc + b, 0);
+    const el = document.getElementById("devSig");
+    if (el) {
+      el.textContent = (chk === 3129)
+        ? String.fromCharCode(...raw)
+        : "[SIGNATURE INTEGRITY ERROR]";
+    }
+  })();
+
+  const ARC_LEN = 141.37;
+  const MENU_NAMES = ["PAGE 1: STATUS", "PAGE 2: ENV/CNT", "PAGE 3: DIAG"];
+  const tempHistory = Array(60).fill(25), pwmHistory = Array(60).fill(0);
+  const csvRows = ["Timestamp,Run,Direction,PWM_Pct,Part_Count,Temp_C,Humidity_Pct,HMI_OK,GW_OK,HMI_Menu,Fault"];
+  let serialWriter = null, lastFaultState = "NONE", lastRunState = 0;
+
+  function addLog(msg, type = "log-info") {
+    const box = document.getElementById("logBox");
+    const div = document.createElement("div");
+    div.className = "log-entry " + type;
+    div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+    box.prepend(div);
+  }
+
+  async function sendPlcCmd(cmdStr) {
+    if (!serialWriter) return;
+    await serialWriter.write(new TextEncoder().encode(cmdStr + "\n"));
+    addLog(`SCADA TX -> ${cmdStr}`, "log-info");
+  }
+
+  document.getElementById("runBtn").onclick = () => sendPlcCmd("CMD:RUN");
+  document.getElementById("dirBtn").onclick = () => sendPlcCmd("CMD:DIR");
+  document.getElementById("resetBtn").onclick = () => sendPlcCmd("CMD:RESET");
+  document.getElementById("bannerResetBtn").onclick = () => sendPlcCmd("CMD:RESET");
+
+  const slider = document.getElementById("spdSlider");
+  slider.oninput = () => document.getElementById("spdSliderVal").textContent = slider.value + "%";
+  document.getElementById("applySpdBtn").onclick = () => sendPlcCmd("CMD:SPD:" + slider.value);
+
+  function setGauge(arcId, value, min, max) {
+    const pct = Math.max(0, Math.min(1, (value - min) / (max - min)));
+    document.getElementById(arcId).style.strokeDashoffset = ARC_LEN * (1 - pct);
+  }
+
+  function drawTrend() {
+    const c = document.getElementById("trendCanvas"), ctx = c.getContext("2d");
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.strokeStyle = "#1e293b";
+    for (let y = 20; y < 180; y += 40) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(c.width, y); ctx.stroke();
+    }
+    ctx.strokeStyle = "#10b981"; ctx.lineWidth = 2; ctx.beginPath();
+    pwmHistory.forEach((v, i) => {
+      const x = (i / 59) * c.width, y = 175 - (v / 100) * 155;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+
+    ctx.strokeStyle = "#f59e0b"; ctx.lineWidth = 2.5; ctx.beginPath();
+    tempHistory.forEach((t, i) => {
+      const x = (i / 59) * c.width, y = 175 - Math.max(0, Math.min(1, (t - 15) / 35)) * 155;
+      i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+    });
+    ctx.stroke();
+  }
+
+  document.getElementById("exportBtn").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([csvRows.join("\n")], { type: "text/csv" }));
+    a.download = "espnow_conveyor_scada.csv";
+    a.click();
+  };
+
+  document.getElementById("connectBtn").onclick = async () => {
+    try {
+      const port = await navigator.serial.requestPort();
+      await port.open({ baudRate: 115200 });
+      serialWriter = port.writable.getWriter();
+      ["runBtn", "dirBtn", "resetBtn", "spdSlider", "applySpdBtn"].forEach(id => document.getElementById(id).disabled = false);
+      document.getElementById("connectBtn").textContent = "PLC Connected";
+      document.getElementById("connectBtn").style.background = "#10b981";
+      addLog("Connected to Master PLC via Web Serial.", "log-ok");
+
+      const decoder = new TextDecoderStream();
+      port.readable.pipeTo(decoder.writable);
+      const reader = decoder.readable.getReader();
+      let buf = "";
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += value;
+        const lines = buf.split("\n");
+        buf = lines.pop();
+
+        for (const line of lines) {
+          try {
+            const d = JSON.parse(line.trim());
+            const stateEl = document.getElementById("lineState");
+            if (d.fault !== "NONE") { stateEl.textContent = "HALTED"; stateEl.style.color = "var(--red)"; }
+            else if (d.run === 1)   { stateEl.textContent = "RUNNING"; stateEl.style.color = "var(--green)"; }
+            else                    { stateEl.textContent = "STOPPED"; stateEl.style.color = "var(--amber)"; }
+
+            document.getElementById("dirText").textContent = d.dir === 1 ? "FORWARD" : "REVERSE";
+            document.getElementById("partCount").textContent = d.cnt;
+
+            const n1 = document.getElementById("n1Badge");
+            n1.textContent = d.n1 ? "ONLINE" : "OFFLINE";
+            n1.className = "badge " + (d.n1 ? "ok" : "err");
+
+            const n2 = document.getElementById("n2Badge");
+            n2.textContent = d.n2 ? "ONLINE" : "OFFLINE";
+            n2.className = "badge " + (d.n2 ? "ok" : "err");
+
+            document.getElementById("menuBadge").textContent = MENU_NAMES[d.menu % 3] || "PAGE 1: STATUS";
+            document.getElementById("pwmText").textContent = d.pwm + "%";
+            document.getElementById("pwmFill").style.width = d.pwm + "%";
+            document.getElementById("tempVal").textContent = d.temp.toFixed(1) + " °C";
+            document.getElementById("humVal").textContent = d.hum + " %";
+
+            setGauge("tempArc", d.temp, 15, 50);
+            setGauge("humArc", d.hum, 0, 100);
+            document.getElementById("tempArc").style.stroke = d.temp >= 38.0 ? "#ef4444" : "#f59e0b";
+
+            const banner = document.getElementById("faultBanner");
+            if (d.fault !== "NONE") {
+              banner.classList.add("active");
+              document.getElementById("faultText").textContent = `CRITICAL FAULT: ${d.fault}`;
+            } else {
+              banner.classList.remove("active");
+            }
+
+            if (d.fault !== lastFaultState) {
+              addLog(d.fault !== "NONE" ? `FAULT: ${d.fault}` : "Fault cleared.", d.fault !== "NONE" ? "log-fault" : "log-ok");
+              lastFaultState = d.fault;
+            }
+            if (d.run !== lastRunState) {
+              addLog(d.run ? `Conveyor started (${d.dir === 1 ? "FWD" : "REV"})` : "Conveyor stopped.");
+              lastRunState = d.run;
+            }
+
+            tempHistory.push(d.temp); tempHistory.shift();
+            pwmHistory.push(d.pwm);   pwmHistory.shift();
+            drawTrend();
+
+            csvRows.push(`${new Date().toISOString()},${d.run},${d.dir},${d.pwm},${d.cnt},${d.temp},${d.hum},${d.n1},${d.n2},${d.menu},${d.fault}`);
+          } catch (e) {}
+        }
+      }
+    } catch (err) {
+      addLog("Serial error: " + err.message, "log-fault");
+    }
+  };
+  drawTrend();
+</script>
+</body>
+</html>
